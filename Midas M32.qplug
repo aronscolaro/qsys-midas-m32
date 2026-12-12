@@ -1,0 +1,658 @@
+PluginInfo = {
+    Name = "Midas~M32 OSC",
+    Version = "1.0.1.0",
+    BuildVersion = "1.0.1.0",
+    Id = "4408420c-9a3c-4675-afaa-f612fcde1244",
+    Author = "Aron Scolaro",
+    Description = "Bidirectional control of the Midas M32 via OSC."
+}
+
+local PORT = 10023
+local CONSOLE_IP = "M32 IP Address"
+local LOCAL_IP = "Local IP Address (optional)"
+local colors = {
+    background = { 18, 22, 27 },
+    panel = { 27, 33, 40 },
+    strip = { 33, 40, 48 },
+    master = { 45, 41, 33 },
+    edge = { 65, 74, 83 },
+    text = { 238, 242, 244 },
+    secondary = { 184, 195, 205 },
+    accent = { 231, 183, 101 },
+    active = { 63, 193, 142 },
+    mute = { 164, 43, 53 }
+}
+
+local strips, banks, muteGroups = {}, {}, {}
+
+local function addStrip(id, label, group, base, mix)
+    local strip = {
+        label = label,
+        pin = group .. "~" .. label,
+        fader = id .. "Fader",
+        mute = id .. "Mute",
+        level = id .. "Level",
+        name = id .. "Name",
+        mix = mix,
+        nameAddress = base .. "/config/name"
+    }
+    strips[#strips + 1] = strip
+    return strip
+end
+
+local masters = {
+    addStrip("MainLR", "Main L/R", "Masters", "/main/st", "/main/st/mix"),
+    addStrip("MainMC", "Main M/C", "Masters", "/main/m", "/main/m/mix")
+}
+
+local function addBank(page, group, prefix, path, first, last)
+    local bank = { name = page }
+    for index = first, last do
+        local number = string.format("%02d", index)
+        local base = path .. (prefix == "DCA" and tostring(index) or number)
+        local mix = prefix == "DCA" and base or base .. "/mix"
+        local label = prefix .. " " .. number
+        if prefix == "FX" then
+            label = string.format("FX %d %s", (index + 1) // 2, index % 2 == 1 and "L" or "R")
+        end
+        bank[#bank + 1] = addStrip(prefix .. number, label, group, base, mix)
+    end
+    banks[#banks + 1] = bank
+end
+
+addBank("CH 1–8", "Input Channels", "CH", "/ch/", 1, 8)
+addBank("CH 9–16", "Input Channels", "CH", "/ch/", 9, 16)
+addBank("CH 17–24", "Input Channels", "CH", "/ch/", 17, 24)
+addBank("CH 25–32", "Input Channels", "CH", "/ch/", 25, 32)
+addBank("Aux", "Aux Inputs", "AUX", "/auxin/", 1, 8)
+addBank("FX", "FX Returns", "FX", "/fxrtn/", 1, 8)
+addBank("Bus 1–8", "Mix Buses", "BUS", "/bus/", 1, 8)
+addBank("Bus 9–16", "Mix Buses", "BUS", "/bus/", 9, 16)
+addBank("Matrices", "Matrices", "MTX", "/mtx/", 1, 6)
+addBank("DCA", "DCAs", "DCA", "/dca/", 1, 8)
+
+for index = 1, 6 do
+    muteGroups[index] = {
+        name = "MuteGroup" .. index,
+        address = "/config/mute/" .. index,
+        label = "Group " .. index
+    }
+end
+
+function GetPrettyName()
+    return "Midas M32"
+end
+
+function GetColor()
+    return colors.accent
+end
+
+function GetProperties()
+    return {
+        { Name = CONSOLE_IP, Type = "string", Value = "" },
+        { Name = LOCAL_IP, Type = "string", Value = "" }
+    }
+end
+
+function GetPages()
+    local pages = {}
+    for index, bank in ipairs(banks) do
+        pages[index] = { name = bank.name }
+    end
+    pages[#pages + 1] = { name = "Scenes & Mute Groups" }
+    return pages
+end
+
+local function controlDefinitions()
+    local definitions, pinLabels = {}, {}
+    local function add(name, kind, options, pinStyle, prettyName)
+        local entry = { Name = name, ControlType = kind, Count = 1 }
+        for key, value in pairs(options) do
+            entry[key] = value
+        end
+        if pinStyle then
+            entry.UserPin, entry.PinStyle = true, pinStyle
+            pinLabels[name] = prettyName
+        end
+        definitions[#definitions + 1] = entry
+    end
+
+    local text = { IndicatorType = "Text" }
+    local led = { IndicatorType = "Led" }
+    local toggle = { ButtonType = "Toggle" }
+    local trigger = { ButtonType = "Trigger" }
+    local position = { ControlUnit = "Position", Min = 0, Max = 1 }
+
+    add("Online", "Indicator", led, "Output", "Network~Online")
+    add("Ready", "Indicator", led, "Output", "Network~Synchronized")
+    add("Status", "Indicator", text, "Output", "Network~Status")
+    add("Device", "Indicator", text, "Output", "Network~Console")
+    add("Refresh", "Button", trigger, "Input", "Network~Resync")
+    add("SceneNumber", "Knob", { ControlUnit = "Integer", Min = 0, Max = 99 }, "Input", "Scenes~Slot")
+    add("SceneName", "Indicator", text, "Output", "Scenes~Name")
+    add("SceneAvailable", "Indicator", led, "Output", "Scenes~Available")
+    add("RecallScene", "Button", trigger, "Input", "Scenes~Recall")
+    add("SceneStatus", "Indicator", text, "Output", "Scenes~Status")
+
+    for _, strip in ipairs(strips) do
+        add(strip.fader, "Knob", position, "Both", strip.pin .. "~Fader")
+        add(strip.mute, "Button", toggle, "Both", strip.pin .. "~Mute")
+        add(strip.level, "Indicator", text)
+        add(strip.name, "Indicator", text, "Output", strip.pin .. "~Name")
+    end
+    for _, group in ipairs(muteGroups) do
+        add(group.name, "Button", toggle, "Both", "Mute Groups~" .. group.label)
+    end
+    return definitions, pinLabels
+end
+
+function GetControls()
+    local definitions = controlDefinitions()
+    return definitions
+end
+
+function GetControlLayout(props)
+    local layout, graphics = {}, {}
+    local _, pinLabels = controlDefinitions()
+    for name, prettyName in pairs(pinLabels) do
+        layout[name] = { Style = "None", PrettyName = prettyName }
+    end
+
+    local function box(x, y, width, height, fill, outline, zOrder)
+        graphics[#graphics + 1] = {
+            Type = "GroupBox", Text = "", Fill = fill, StrokeColor = colors.edge,
+            StrokeWidth = outline or 0, Position = { x, y }, Size = { width, height },
+            ZOrder = zOrder or -10
+        }
+    end
+    local function label(value, x, y, width, height, size, color, align, bold)
+        graphics[#graphics + 1] = {
+            Type = "Label", Text = value, FontSize = size, HTextAlign = align or "Left",
+            Color = color, Fill = color, IsBold = bold == true, Position = { x, y },
+            Size = { width, height }, ZOrder = 1
+        }
+    end
+    local function widget(name, style, x, y, width, height, options)
+        local item = {
+            Style = style, PrettyName = pinLabels[name], Position = { x, y },
+            Size = { width, height }, Color = colors.strip, TextColor = colors.text,
+            StrokeColor = colors.edge, FontSize = 13, CornerRadius = 5, ZOrder = 2
+        }
+        for key, value in pairs(options) do
+            item[key] = value
+        end
+        layout[name] = item
+    end
+    local function readout(name, x, y, width, height, options)
+        local fields = { IsReadOnly = true, TextBoxStyle = "NoBackground", HTextAlign = "Left" }
+        for key, value in pairs(options or {}) do
+            fields[key] = value
+        end
+        widget(name, "Text", x, y, width, height, fields)
+    end
+    local function button(name, legend, x, y, width, height, color, isToggle)
+        widget(name, "Button", x, y, width, height, {
+            Legend = legend, ButtonStyle = isToggle and "Toggle" or "Trigger",
+            ButtonVisualStyle = "Flat", Color = color or colors.strip, IsBold = true,
+            UnlinkOffColor = isToggle == true, OffColor = colors.panel,
+            TextColor = color == colors.accent and colors.background or colors.text
+        })
+    end
+    local function channel(strip, x, isMaster)
+        local titleColor = isMaster and colors.accent or colors.secondary
+        local fill = isMaster and colors.master or colors.strip
+        box(x, 98, 92, 274, fill, 1)
+        label(strip.label, x + 4, 105, 84, 20, 13, titleColor, "Center", true)
+        readout(strip.name, x + 2, 126, 88, 22, { HTextAlign = "Center", FontSize = 12 })
+        widget(strip.fader, "Fader", x + 28, 153, 36, 142, {
+            ShowTextbox = false, Color = isMaster and colors.accent or colors.secondary
+        })
+        readout(strip.level, x + 4, 299, 84, 25, { HTextAlign = "Center", IsBold = true })
+        button(strip.mute, "MUTE", x + 8, 329, 76, 33, colors.mute, true)
+    end
+
+    box(0, 0, 1040, 418, colors.background, 0, -30)
+    box(0, 0, 1040, 70, colors.panel, 0, -20)
+    box(0, 382, 1040, 36, colors.panel, 0, -20)
+    label("Developed by " .. PluginInfo.Author .. " (aronscolaro.com)", 18, 388, 560, 23, 12, colors.secondary)
+    label("Midas M32", 18, 12, 186, 46, 26, colors.text, "Left", true)
+    readout("Device", 206, 18, 269, 34, { TextColor = colors.secondary, FontSize = 13 })
+    widget("Online", "Led", 494, 27, 16, 16, { Color = colors.active })
+    readout("Status", 520, 16, 344, 38, { IsBold = true })
+    button("Refresh", "Resync", 883, 16, 140, 38)
+
+    label("Masters", 839, 73, 185, 23, 14, colors.accent, "Left", true)
+    for index, strip in ipairs(masters) do
+        channel(strip, 836 + (index - 1) * 96, true)
+    end
+
+    local page = props.page_index and props.page_index.Value or 1
+    local bank = banks[page]
+    if bank then
+        for index, strip in ipairs(bank) do
+            channel(strip, 16 + (index - 1) * 100, false)
+        end
+    else
+        box(16, 98, 792, 106, colors.panel, 1)
+        label("Mute Groups", 32, 109, 260, 24, 17, colors.text, "Left", true)
+        for index, group in ipairs(muteGroups) do
+            button(group.name, group.label, 32 + (index - 1) * 130, 146, 112, 42, colors.mute, true)
+        end
+
+        box(16, 217, 792, 155, colors.panel, 1)
+        label("Stored Scene", 32, 228, 320, 25, 17, colors.text, "Left", true)
+        label("Slot (000–099)", 32, 259, 139, 20, 12, colors.secondary)
+        label("Scene Name", 179, 259, 360, 20, 12, colors.secondary)
+        widget("SceneNumber", "Text", 32, 282, 130, 37, { HTextAlign = "Center" })
+        readout("SceneName", 179, 282, 386, 37, { TextBoxStyle = "Normal" })
+        widget("SceneAvailable", "Led", 581, 292, 16, 16, { Color = colors.active })
+        button("RecallScene", "Recall Scene", 614, 282, 177, 37, colors.accent)
+        readout("SceneStatus", 32, 328, 758, 32, { TextColor = colors.secondary })
+    end
+
+    return layout, graphics
+end
+
+local function ipv4(input)
+    local value = input:match("^%s*(.-)%s*$")
+    if #value > 15 then return nil end
+    local a, b, c, d = value:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+    if not a or a == 0 or a >= 224 or b > 255 or c > 255 or d > 255 then return nil end
+    return string.format("%d.%d.%d.%d", a, b, c, d)
+end
+
+local function oscString(value)
+    return value .. string.rep("\0", 4 - #value % 4)
+end
+
+local function oscMessage(address, tag, value)
+    local header = oscString(address) .. oscString("," .. (tag or ""))
+    if tag == "i" then return header .. string.pack(">i4", value) end
+    if tag == "f" then return header .. string.pack(">f", value) end
+    return header
+end
+
+local function readOscString(data, offset)
+    local terminator = data:find("\0", offset, true)
+    if not terminator then return nil end
+    local after = terminator + 4 - (terminator - offset) % 4
+    if after > #data + 1 or data:sub(terminator, after - 1):find("[^%z]") then return nil end
+    return data:sub(offset, terminator - 1), after
+end
+
+local function decode(data)
+    if type(data) ~= "string" or #data > 512 or #data % 4 ~= 0 then return nil end
+    local address, offset = readOscString(data, 1)
+    if not address or address:sub(1, 1) ~= "/" then return nil end
+    local tags, cursor = readOscString(data, offset)
+    if not tags or not tags:match("^,[ifs]*$") or #tags > 5 then return nil end
+    local args = {}
+    for index = 2, #tags do
+        local tag = tags:sub(index, index)
+        local value
+        if tag == "s" then
+            value, cursor = readOscString(data, cursor)
+            if value == nil then return nil end
+        else
+            if cursor + 3 > #data then return nil end
+            value, cursor = string.unpack(tag == "i" and ">i4" or ">f", data, cursor)
+        end
+        args[#args + 1] = value
+    end
+    if cursor ~= #data + 1 then return nil end
+    return address, tags, args
+end
+
+local function faderText(position)
+    -- The M32 fader curve maps its OSC position to dB in four segments.
+    if position == 0 then return "−∞ dB" end
+    local db
+    if position >= 0.5 then
+        db = 40 * position - 30
+    elseif position >= 0.25 then
+        db = 80 * position - 50
+    elseif position >= 0.0625 then
+        db = 160 * position - 70
+    else
+        db = 480 * position - 90
+    end
+    if math.abs(db) < 0.05 then db = 0 end
+    return string.format("%.1f dB", db)
+end
+
+local function run()
+    local tickInterval, probeInterval, timeout = 0.05, 2, 7
+    local remoteInterval, refreshInterval = 5, 25
+    local readBurst, writeBurst = 4, 8
+    local readbackDelay, readbackTimeout = 0.15, 1.2
+
+    local rawTarget = (Properties[CONSOLE_IP] or {}).Value or ""
+    local rawLocal = (Properties[LOCAL_IP] or {}).Value or ""
+    local target, localIp = ipv4(rawTarget), ipv4(rawLocal)
+    local portLabel = target and (target .. ":" .. PORT) or ""
+    local endpoints, byAddress = {}, {}
+    local pending, readbacks = {}, {}
+    local expected, received = 0, 0
+    local lastInfo, connectionMessage
+    local nextOpen, nextProbe, nextRemote, nextRefresh = 0, 0, 0, 0
+    local pollIndex, mixAcceptAt = nil, math.huge
+    local scene = {}
+
+    -- The Q-SYS runtime requires strong global references to the socket and timer.
+    M32Udp, M32Timer = nil, nil
+
+    local function isOnline(now)
+        return lastInfo ~= nil and now - lastInfo < timeout
+    end
+
+    local function status()
+        Controls.Online.Boolean = lastInfo ~= nil
+        local ready = lastInfo ~= nil and received == expected
+        Controls.Ready.Boolean = ready
+        if lastInfo == nil then
+            Controls.Status.String = connectionMessage or "Waiting for M32"
+        elseif ready then
+            Controls.Status.String = "Connected and synchronized"
+        else
+            Controls.Status.String = string.format("Synchronizing  %d / %d", received, expected)
+        end
+    end
+
+    local function apply(endpoint, value)
+        local control = endpoint.control
+        if endpoint.tag == "s" then
+            control.String = value or ""
+        elseif endpoint.tag == "f" then
+            if value ~= nil then control.Position = value end
+            endpoint.level.String = value ~= nil and faderText(value) or "—"
+            control.IsDisabled = value == nil
+        else
+            if value ~= nil then control.Boolean = value == endpoint.activeValue end
+            control.IsDisabled = value == nil
+        end
+    end
+
+    local function register(address, tag, name, level, activeValue)
+        local endpoint = {
+            address = address, tag = tag, control = Controls[name],
+            query = oscMessage(address), level = level and Controls[level], activeValue = activeValue
+        }
+        byAddress[address], endpoints[#endpoints + 1] = endpoint, endpoint
+        if tag == "s" then return end
+
+        expected = expected + 1
+        endpoint.control.EventHandler = function(control)
+            if not isOnline(Timer.Now()) or endpoint.value == nil then
+                apply(endpoint, endpoint.value)
+                return
+            end
+            if tag == "f" then
+                local position = control.Position
+                if type(position) ~= "number" or not (position >= 0 and position <= 1) then
+                    apply(endpoint, endpoint.value)
+                    return
+                end
+                pending[endpoint] = position
+                endpoint.level.String = faderText(position)
+            else
+                pending[endpoint] = control.Boolean and activeValue or 1 - activeValue
+            end
+        end
+    end
+
+    for _, strip in ipairs(strips) do
+        register(strip.mix .. "/fader", "f", strip.fader, strip.level)
+        register(strip.mix .. "/on", "i", strip.mute, nil, 0)
+        register(strip.nameAddress, "s", strip.name)
+    end
+    for _, group in ipairs(muteGroups) do
+        register(group.address, "i", group.name, nil, 1)
+    end
+
+    local function invalidateMix(startAt)
+        pending, readbacks = {}, {}
+        received, pollIndex, nextRefresh = 0, nil, startAt
+        mixAcceptAt = startAt
+        for _, endpoint in ipairs(endpoints) do
+            endpoint.value = nil
+            apply(endpoint, nil)
+        end
+    end
+
+    local function selectScene()
+        local index = math.tointeger(Controls.SceneNumber.Value)
+        if index and (index < 0 or index > 99) then index = nil end
+        scene = { index = index, nextProbe = 0 }
+        if index then
+            local base = string.format("/-show/showfile/scene/%03d", index)
+            scene.nameAddress, scene.dataAddress = base .. "/name", base .. "/hasdata"
+        end
+    end
+
+    local function sceneStatus(now)
+        local online = isOnline(now)
+        local known = online and scene.validAt ~= nil and now - scene.validAt < timeout
+        local available = known and scene.hasData == true
+        Controls.SceneAvailable.Boolean = available
+        Controls.RecallScene.IsDisabled = not available
+        Controls.SceneName.String = online and (scene.name or "") or ""
+        if not online then
+            Controls.SceneStatus.String = "Waiting for console connection"
+        elseif scene.index == nil then
+            Controls.SceneStatus.String = "Select a scene slot from 000 to 099"
+        elseif not known then
+            Controls.SceneStatus.String = "Reading scene slot from M32"
+        elseif not available then
+            Controls.SceneStatus.String = "Scene slot is empty"
+        else
+            Controls.SceneStatus.String = scene.notice or "Scene ready to recall"
+        end
+    end
+
+    local function disconnect(message)
+        local wasOnline = lastInfo ~= nil
+        lastInfo, connectionMessage = nil, message
+        if wasOnline then
+            invalidateMix(math.huge)
+            selectScene()
+        end
+        Controls.Device.String = portLabel
+        status()
+        sceneStatus(Timer.Now())
+    end
+
+    local function send(message)
+        if not M32Udp then return false end
+        local ok, result = pcall(M32Udp.Send, M32Udp, target, PORT, message)
+        if not ok or result == false then
+            print("Midas M32 UDP / Send", result)
+            pcall(M32Udp.Close, M32Udp)
+            M32Udp = nil
+            nextOpen = Timer.Now() + probeInterval
+            disconnect("UDP send failed. Reconnecting")
+            return false
+        end
+        return true
+    end
+
+    local infoQuery, remoteQuery = oscMessage("/info"), oscMessage("/xremote")
+
+    local function onPacket(_, packet)
+        local source = packet.Address and packet.Address:gsub("^::ffff:", "")
+        if source ~= target or packet.Port ~= PORT then return end
+        local address, tags, values = decode(packet.Data)
+        if not address then return end
+        local now = Timer.Now()
+
+        if address == "/info" and tags == ",ssss" then
+            local model, firmware = values[3], values[4]
+            if not model:upper():match("^M32[%w%s%-]*$") then
+                disconnect("Device is " .. model .. ". Set an M32 IP address")
+                return
+            end
+            local newConnection = not isOnline(now)
+            if newConnection then
+                invalidateMix(now)
+                selectScene()
+                nextRemote = now
+            end
+            lastInfo = now
+            Controls.Device.String = model .. "  " .. firmware .. "  ·  " .. target
+            status()
+            return
+        end
+        if not isOnline(now) then return end
+
+        local value = values[1]
+        local endpoint = byAddress[address]
+        if endpoint and tags == "," .. endpoint.tag then
+            if now < mixAcceptAt then return end
+            if endpoint.tag == "f" and not (value >= 0 and value <= 1) then return end
+            if endpoint.tag == "i" and value ~= 0 and value ~= 1 then return end
+            local firstValue = endpoint.value == nil
+            endpoint.value = value
+            local readback = readbacks[endpoint]
+            if pending[endpoint] == nil and (not readback or readback.queried) then
+                apply(endpoint, value)
+                readbacks[endpoint] = nil
+            end
+            if firstValue and endpoint.tag ~= "s" then
+                received = received + 1
+                status()
+            end
+        elseif address == scene.nameAddress and tags == ",s" then
+            scene.name = value
+            sceneStatus(now)
+        elseif address == scene.dataAddress and tags == ",i" and (value == 0 or value == 1) then
+            scene.hasData, scene.validAt = value == 1, now
+            sceneStatus(now)
+        end
+    end
+
+    local function openSocket(now)
+        local ok, detail = pcall(function()
+            M32Udp = UdpSocket.New()
+            M32Udp.EventHandler = onPacket
+            if localIp then return M32Udp:Open(localIp) end
+            return M32Udp:Open()
+        end)
+        if not ok or detail == false then
+            print("Midas M32 UDP / Open", detail)
+            if M32Udp then pcall(M32Udp.Close, M32Udp) end
+            M32Udp = nil
+            nextOpen = now + probeInterval
+            disconnect("UDP socket failed. Check local IP")
+            return false
+        end
+        nextProbe = now
+        return true
+    end
+
+    Controls.SceneNumber.EventHandler = function()
+        selectScene()
+        sceneStatus(Timer.Now())
+    end
+
+    Controls.RecallScene.EventHandler = function()
+        local now = Timer.Now()
+        if not isOnline(now) or scene.index ~= math.tointeger(Controls.SceneNumber.Value) then return end
+        if not scene.hasData or now - scene.validAt >= timeout then return end
+        if send(oscMessage("/-action/goscene", "i", scene.index)) then
+            scene.notice = string.format("Recall command sent for scene %03d", scene.index)
+            invalidateMix(now + 0.75)
+            status()
+            sceneStatus(now)
+        end
+    end
+
+    Controls.Refresh.EventHandler = function()
+        local now = Timer.Now()
+        nextProbe, nextOpen = now, now
+        if isOnline(now) then
+            pollIndex, nextRefresh, nextRemote = nil, math.max(now, mixAcceptAt), now
+            scene.nextProbe = now
+        end
+    end
+
+    local function serviceWrites(now)
+        local writes = 0
+        for endpoint, value in pairs(pending) do
+            if not send(oscMessage(endpoint.address, endpoint.tag, value)) then return false end
+            pending[endpoint] = nil
+            -- The console may omit the write echo for the client that sent it.
+            readbacks[endpoint] = { at = now + readbackDelay, deadline = now + readbackTimeout }
+            writes = writes + 1
+            if writes == writeBurst then break end
+        end
+
+        local reads = 0
+        for endpoint, verify in pairs(readbacks) do
+            if pending[endpoint] == nil then
+                if now >= verify.deadline then
+                    readbacks[endpoint] = nil
+                    apply(endpoint, endpoint.value)
+                elseif not verify.queried and now >= verify.at and reads < readBurst then
+                    verify.queried = true
+                    if not send(endpoint.query) then return false end
+                    reads = reads + 1
+                end
+            end
+        end
+        return true
+    end
+
+    local function tick()
+        local now = Timer.Now()
+        if lastInfo and not isOnline(now) then disconnect("No reply from M32. Reconnecting") end
+        if not M32Udp and (now < nextOpen or not openSocket(now)) then return end
+        if now >= nextProbe then
+            nextProbe = now + probeInterval
+            if not send(infoQuery) then return end
+        end
+        if not isOnline(now) then return end
+
+        if now >= nextRemote then
+            nextRemote = now + remoteInterval
+            if not send(remoteQuery) then return end
+        end
+        if not serviceWrites(now) then return end
+        if scene.index ~= nil and now >= scene.nextProbe then
+            scene.nextProbe = now + 3
+            if not send(oscMessage(scene.nameAddress)) or not send(oscMessage(scene.dataAddress)) then return end
+            sceneStatus(now)
+        end
+
+        if pollIndex == nil and now >= nextRefresh then pollIndex = 1 end
+        if pollIndex then
+            local last = math.min(pollIndex + readBurst - 1, #endpoints)
+            for index = pollIndex, last do
+                local endpoint = endpoints[index]
+                if not pending[endpoint] and not readbacks[endpoint] and not send(endpoint.query) then return end
+            end
+            pollIndex = last + 1
+            if pollIndex > #endpoints then
+                pollIndex, nextRefresh = nil, now + refreshInterval
+            end
+        end
+    end
+
+    invalidateMix(math.huge)
+    selectScene()
+    Controls.Device.String = portLabel
+    sceneStatus(Timer.Now())
+    if not target then
+        connectionMessage = rawTarget:match("^%s*$") and "Set M32 IP Address in Properties" or "Invalid M32 IP address"
+    elseif not localIp and not rawLocal:match("^%s*$") then
+        connectionMessage = "Invalid local IP address"
+    end
+    status()
+    if connectionMessage then return end
+
+    M32Timer = Timer.New()
+    M32Timer.EventHandler = tick
+    M32Timer:Start(tickInterval)
+    tick()
+end
+
+if Controls then run() end

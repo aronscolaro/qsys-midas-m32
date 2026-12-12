@@ -6,7 +6,7 @@ The **M32 OSC** plugin gives Q-SYS control of faders and mutes, with live feedba
 
 ## Install and connect
 
-1. Download [Midas M32.qplug](https://raw.githubusercontent.com/aronscolaro/qsys-midas-m32/main/Midas%20M32.qplug). On Windows, open it with Q-SYS Designer or copy it to `Documents\QSC\Q-Sys Designer\Plugins` and restart Designer. [Q-SYS custom plugin installation](https://support.qsys.com/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
+1. Download [Midas-M32.qplugx](https://github.com/aronscolaro/qsys-midas-m32/releases/download/v1.0.1/Midas-M32.qplugx). On Windows, open it with Q-SYS Designer or copy it to `Documents\QSC\Q-Sys Designer\Plugins` and restart Designer. [Q-SYS custom plugin installation](https://support.qsys.com/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
 2. Find **Midas → M32 OSC** under **Schematic Elements → Plugins** and drag it into the schematic. Set **M32 IP Address** to the IPv4 address shown under **SETUP → Network** on the console. [Midas M32 user manual](https://www.hisa-vizij.com/media/SlikeIT/Datoteke/Midas_M32_manual.pdf#page=30)
 3. Leave **Local IP Address (optional)** blank for automatic interface selection, or enter a Q-SYS Core interface's IPv4 address to bind the socket to that interface. Allow UDP traffic to port 10023 on the M32 and replies to the Core's source port. [Q-SYS UDP socket API](https://help.qsys.com/Content/Control_Scripting/Using_Lua_in_Q-Sys/UdpSocket.htm)
 4. Run the design and open the plugin panel. Once the status reads **Connected and synchronized**, use a test channel to verify fader and mute changes in both directions.
@@ -39,3 +39,7 @@ The Lua 5.3 test covers the layout, all 246 mixer parameters, bidirectional upda
 ```sh
 lua tests/simulate.lua
 ```
+
+## License
+
+The original software is licensed under the [GNU General Public License v3.0 only](LICENSE). See [NOTICE](NOTICE) for development attribution. When redistributing a version, preserve the notices and provide its corresponding source under GPLv3.

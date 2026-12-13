@@ -1,15 +1,15 @@
 # Midas M32 for Q-SYS
 
 <!-- current-main-package -->
-**Developed by Aron Scolaro** · [GPLv3](LICENSE) · Version 1.0.2
+**Developed by Aron Scolaro** ([aronscolaro.com](https://aronscolaro.com)) · [GPLv3](LICENSE) · Version 1.1.0
 
 [Download the current Q-SYS package](https://github.com/aronscolaro/qsys-midas-m32/raw/refs/heads/main/downloads/qsys-midas-m32.zip) · [SHA-256](downloads/SHA256SUMS.txt)
 
 Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
 
-The console title, bank labels and developer credit now use transparent backgrounds for legibility on every page.
-
 The **M32 OSC** plugin gives Q-SYS control of faders and mutes, with live feedback and console names, across all 32 input channels, 8 aux inputs, 8 FX returns (FX 1–4, L/R), 16 mix buses, 6 matrices, 8 DCAs, and the L/R and M/C masters. The **Scenes & Mute Groups** tab controls the six mute groups and recalls scenes stored on the console. The Q-SYS Core communicates directly with the M32 over OSC on UDP port 10023. [X32/M32 OSC protocol](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf)
+
+The mixer panel organizes its channel strips into color-coded banks with full-height faders, mute buttons, and live signal meters. The L/R stereo meters and M/C master remain visible while switching banks. [M32 meter stream mapping](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf#page=18)
 
 ## Install and connect
 
@@ -25,6 +25,7 @@ The plugin targets Q-SYS Lua 5.3 and the M32 firmware 4.x OSC protocol. Q-SYS 9.
 ## Operate the mixer
 
 - **Faders** follow the console curve. The panel displays the setting in dB and the pins use positions from 0 to 1, with 0.75 at 0 dB.
+- **Signal meters** show the console's dBFS levels beside the faders. The header shows meter availability, and a meter clears when its stream stops reporting. DCA strips show fader gain and mute.
 - **Mute** is active when the strip's own mute is engaged. DCAs and mute groups report their states through their own controls.
 - **Scenes** use the console's slot number from 000 to 099. Enter the slot, wait for the **Available** indicator, then click **Recall Scene**. The plugin reports that it sent the command and refreshes the mixer state. Check **Show Control** on the M32 to verify the recall.
 - **Resync** renews the feedback subscription and requests a fresh read of the console. On reconnection, the plugin reads each control before enabling it for writes.
@@ -41,7 +42,7 @@ The plugin targets Q-SYS Lua 5.3 and the M32 firmware 4.x OSC protocol. Q-SYS 9.
 
 ## Validation
 
-The Lua 5.3 test covers the layout, all 246 mixer parameters, bidirectional updates, write readback, reconnection and scene commands against a simulated console. An independent UDP loopback test also verified the datagrams. Validation in Q-SYS Designer and on a physical M32 is pending.
+The Lua 5.3 test covers panel geometry, the 73 meter channels and 246 mixer parameters, bidirectional updates, write readback, stale meter handling, reconnection and scene commands against a simulated console. An independent UDP loopback test verified both meter subscriptions and their renewal on the control socket. Validation in Q-SYS Designer and on a physical M32 is pending.
 
 ```sh
 lua tests/simulate.lua

@@ -1,17 +1,38 @@
 # Midas M32 for Q-SYS
 
-<!-- current-main-package -->
-**Developed by Aron Scolaro** ([aronscolaro.com](https://aronscolaro.com)) · [GPLv3](LICENSE) · Version 1.1.1
+![Version 1.1.1](docs/badges/version.svg) ![Q-SYS Designer 10.5.1 F6](docs/badges/designer.svg) [![License GPLv3](docs/badges/license.svg)](LICENSE)
 
-[Download the current Q-SYS package](https://github.com/aronscolaro/qsys-midas-m32/raw/refs/heads/main/downloads/qsys-midas-m32.zip) · [SHA-256](downloads/SHA256SUMS.txt)
+Control Midas M32 faders, mutes, scenes and mix buses over OSC. Channel banks keep the stereo and mono masters visible as you move through the console.
 
-Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
+[![Download Q-SYS ZIP](docs/badges/download.svg)](https://github.com/aronscolaro/qsys-midas-m32/raw/refs/heads/main/downloads/qsys-midas-m32.zip)　[SHA-256](downloads/SHA256SUMS.txt)　·　**Developed by Aron Scolaro**　·　[aronscolaro.com](https://aronscolaro.com)
+
+![Midas M32 channels 1 to 8 and master faders offline](docs/images/midas-m32-01-channels.png)
+
+Channels 1–8 with masters on the right. Meters stay offline until the M32 address is configured.
+
+Set **M32 IP Address** in Properties and confirm synchronization. Start with a test channel before recalling a stored scene.
+
+Extract the ZIP and install **Plugins/Midas-M32.qplugx**. Keep one installed copy per plugin ID.
+
+## Panels and properties
+
+Captured in Q-SYS Designer 10.5.1 on Windows in local emulation (F6).
+
+<details>
+<summary>Network properties</summary>
+
+![M32 address and optional local interface fields](docs/images/midas-m32-properties.png)
+
+</details>
+
+<details>
+<summary>Scenes and mute groups</summary>
+
+![M32 mute groups and stored scene controls awaiting a connection](docs/images/midas-m32-02-scenes.png)
+
+</details>
 
 The **M32 OSC** plugin gives Q-SYS control of faders and mutes, with live feedback and console names, across all 32 input channels, 8 aux inputs, 8 FX returns (FX 1–4, L/R), 16 mix buses, 6 matrices, 8 DCAs, and the L/R and M/C masters. The **Scenes & Mute Groups** tab controls the six mute groups and recalls scenes stored on the console. The Q-SYS Core communicates directly with the M32 over OSC on UDP port 10023. [X32/M32 OSC protocol](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf)
-
-Version 1.1.1 keeps the signal meters and assigns a distinct drawing order to the background of each channel strip. This restores the channel labels, scale markings and footer in Q-SYS Designer 10.5.1.
-
-The mixer panel organizes its channel strips into color-coded banks with full-height faders, mute buttons, and live signal meters. The L/R stereo meters and M/C master remain visible while switching banks. [M32 meter stream mapping](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf#page=18)
 
 ## Install and connect
 
@@ -44,7 +65,7 @@ The plugin targets Q-SYS Lua 5.3 and the M32 firmware 4.x OSC protocol. Q-SYS 9.
 
 ## Validation
 
-The Lua 5.3 test covers panel geometry, the 73 meter channels and 246 mixer parameters, bidirectional updates, write readback, stale meter handling, reconnection and scene commands against a simulated console. An independent UDP loopback test verified both meter subscriptions and their renewal on the control socket. Validation in Q-SYS Designer and on a physical M32 is pending.
+The Lua 5.3 test covers panel geometry, the 73 meter channels and 246 mixer parameters, bidirectional updates, write readback, stale meter handling, reconnection and scene commands against a simulated console. An independent UDP loopback test verified both meter subscriptions and their renewal on the control socket. The Channels and Scenes panels were checked offline in Designer. Meter levels and commands still require a physical M32.
 
 ```sh
 lua tests/simulate.lua

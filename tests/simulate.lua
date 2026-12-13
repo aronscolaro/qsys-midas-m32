@@ -82,11 +82,15 @@ for index = 1, #pages do
     local layout, graphics = design.GetControlLayout({ page_index = { Value = index } })
     equal(graphics[1].Size[1], 1176)
     equal(graphics[1].Size[2], 562)
-    local hasCredit = false
+    local hasCredit, order = false, {}
     for _, graphic in ipairs(graphics) do
         assert(graphic.Position[1] >= 0 and graphic.Position[1] + graphic.Size[1] <= 1176)
         assert(graphic.Position[2] >= 0 and graphic.Position[2] + graphic.Size[2] <= 562)
-        if graphic.Text == "Developed by Aron Scolaro (aronscolaro.com)" then
+        if graphic.ZOrder and graphic.ZOrder ~= 0 then
+            assert(not order[graphic.ZOrder], "graphic order collision on " .. pages[index].name)
+            order[graphic.ZOrder] = true
+        end
+        if graphic.Text == "Developed by Aron Scolaro (aronscolaro.com)  ·  GPLv3" then
             hasCredit = true
         end
     end

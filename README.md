@@ -1,13 +1,15 @@
 # Midas M32 for Q-SYS
 
 <!-- current-main-package -->
-**Developed by Aron Scolaro** ([aronscolaro.com](https://aronscolaro.com)) · [GPLv3](LICENSE) · Version 1.1.0
+**Developed by Aron Scolaro** ([aronscolaro.com](https://aronscolaro.com)) · [GPLv3](LICENSE) · Version 1.1.1
 
 [Download the current Q-SYS package](https://github.com/aronscolaro/qsys-midas-m32/raw/refs/heads/main/downloads/qsys-midas-m32.zip) · [SHA-256](downloads/SHA256SUMS.txt)
 
 Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
 
 The **M32 OSC** plugin gives Q-SYS control of faders and mutes, with live feedback and console names, across all 32 input channels, 8 aux inputs, 8 FX returns (FX 1–4, L/R), 16 mix buses, 6 matrices, 8 DCAs, and the L/R and M/C masters. The **Scenes & Mute Groups** tab controls the six mute groups and recalls scenes stored on the console. The Q-SYS Core communicates directly with the M32 over OSC on UDP port 10023. [X32/M32 OSC protocol](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf)
+
+Version 1.1.1 keeps the signal meters and assigns a distinct drawing order to the background of each channel strip. This restores the channel labels, scale markings and footer in Q-SYS Designer 10.5.1.
 
 The mixer panel organizes its channel strips into color-coded banks with full-height faders, mute buttons, and live signal meters. The L/R stereo meters and M/C master remain visible while switching banks. [M32 meter stream mapping](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf#page=18)
 

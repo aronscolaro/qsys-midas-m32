@@ -2,30 +2,44 @@
 -- SPDX-License-Identifier: GPL-3.0-only
 PluginInfo = {
     Name = "Midas~M32 OSC",
-    Version = "1.0.2.0",
-    BuildVersion = "1.0.2.0",
+    Version = "1.1.0.0",
+    BuildVersion = "1.1.0.0",
     Id = "4408420c-9a3c-4675-afaa-f612fcde1244",
     Author = "Aron Scolaro",
-    Description = "Bidirectional control of the Midas M32 via OSC."
+    Description = "Bidirectional mixer control and signal metering for the Midas M32 via OSC."
 }
 
 local PORT = 10023
 local CONSOLE_IP = "M32 IP Address"
 local LOCAL_IP = "Local IP Address (optional)"
+local PANEL_WIDTH, PANEL_HEIGHT = 1176, 562
+local CHANNEL_METERS = "/qsys/m32/strips"
+local MAIN_METERS = "/qsys/m32/masters"
+local METER_FLOOR = -90
 local colors = {
-    background = { 18, 22, 27 },
-    panel = { 27, 33, 40 },
-    strip = { 33, 40, 48 },
-    master = { 45, 41, 33 },
-    edge = { 65, 74, 83 },
-    text = { 238, 242, 244 },
-    secondary = { 184, 195, 205 },
-    accent = { 231, 183, 101 },
-    active = { 63, 193, 142 },
-    mute = { 164, 43, 53 }
+    background = { 14, 19, 27 },
+    panel = { 21, 29, 41 },
+    strip = { 29, 39, 54 },
+    master = { 24, 43, 49 },
+    well = { 13, 21, 32 },
+    edge = { 56, 73, 94 },
+    field = { 37, 50, 68 },
+    text = { 240, 246, 252 },
+    secondary = { 174, 194, 216 },
+    accent = { 105, 217, 206 },
+    active = { 75, 206, 153 },
+    mute = { 178, 54, 69 }
 }
 
 local strips, banks, muteGroups = {}, {}, {}
+local bankStyles = {
+    CH = { tint = { 125, 181, 250 }, meterOffset = 0 },
+    AUX = { tint = { 238, 191, 114 }, meterOffset = 32 },
+    FX = { tint = { 194, 161, 245 }, meterOffset = 40 },
+    BUS = { tint = { 136, 219, 158 }, meterOffset = 48 },
+    MTX = { tint = { 119, 199, 220 }, meterOffset = 64 },
+    DCA = { tint = { 248, 159, 146 } }
+}
 
 local function addStrip(id, label, group, base, mix)
     local strip = {
@@ -35,6 +49,7 @@ local function addStrip(id, label, group, base, mix)
         mute = id .. "Mute",
         level = id .. "Level",
         name = id .. "Name",
+        meters = {},
         mix = mix,
         nameAddress = base .. "/config/name"
     }
@@ -42,13 +57,21 @@ local function addStrip(id, label, group, base, mix)
     return strip
 end
 
+local function addMeter(strip, name, stream, index, label)
+    strip.meters[#strip.meters + 1] = { name = name, stream = stream, index = index, label = label }
+end
+
 local masters = {
     addStrip("MainLR", "Main L/R", "Masters", "/main/st", "/main/st/mix"),
     addStrip("MainMC", "Main M/C", "Masters", "/main/m", "/main/m/mix")
 }
+addMeter(masters[1], "MainLRSignalL", MAIN_METERS, 23, "L")
+addMeter(masters[1], "MainLRSignalR", MAIN_METERS, 24, "R")
+addMeter(masters[2], "MainMCSignal", MAIN_METERS, 25)
 
 local function addBank(page, group, prefix, path, first, last)
-    local bank = { name = page }
+    local style = bankStyles[prefix]
+    local bank = { name = page, group = group, tint = style.tint }
     for index = first, last do
         local number = string.format("%02d", index)
         local base = path .. (prefix == "DCA" and tostring(index) or number)
@@ -57,7 +80,12 @@ local function addBank(page, group, prefix, path, first, last)
         if prefix == "FX" then
             label = string.format("FX %d %s", (index + 1) // 2, index % 2 == 1 and "L" or "R")
         end
-        bank[#bank + 1] = addStrip(prefix .. number, label, group, base, mix)
+        local id = prefix .. number
+        local strip = addStrip(id, label, group, base, mix)
+        if style.meterOffset then
+            addMeter(strip, id .. "Signal", CHANNEL_METERS, style.meterOffset + index)
+        end
+        bank[#bank + 1] = strip
     end
     banks[#banks + 1] = bank
 end
@@ -121,6 +149,7 @@ local function controlDefinitions()
 
     local text = { IndicatorType = "Text" }
     local led = { IndicatorType = "Led" }
+    local meter = { IndicatorType = "Meter", DefaultValue = METER_FLOOR }
     local toggle = { ButtonType = "Toggle" }
     local trigger = { ButtonType = "Trigger" }
     local position = { ControlUnit = "Position", Min = 0, Max = 1 }
@@ -129,6 +158,7 @@ local function controlDefinitions()
     add("Ready", "Indicator", led, "Output", "Network~Synchronized")
     add("Status", "Indicator", text, "Output", "Network~Status")
     add("Device", "Indicator", text, "Output", "Network~Console")
+    add("MeterStatus", "Indicator", text)
     add("Refresh", "Button", trigger, "Input", "Network~Resync")
     add("SceneNumber", "Knob", { ControlUnit = "Integer", Min = 0, Max = 99 }, "Input", "Scenes~Slot")
     add("SceneName", "Indicator", text, "Output", "Scenes~Name")
@@ -141,6 +171,9 @@ local function controlDefinitions()
         add(strip.mute, "Button", toggle, "Both", strip.pin .. "~Mute")
         add(strip.level, "Indicator", text)
         add(strip.name, "Indicator", text, "Output", strip.pin .. "~Name")
+        for _, signal in ipairs(strip.meters) do
+            add(signal.name, "Indicator", meter)
+        end
     end
     for _, group in ipairs(muteGroups) do
         add(group.name, "Button", toggle, "Both", "Mute Groups~" .. group.label)
@@ -160,25 +193,26 @@ function GetControlLayout(props)
         layout[name] = { Style = "None", PrettyName = prettyName }
     end
 
-    local function box(x, y, width, height, fill, outline, zOrder)
+    local function box(x, y, width, height, fill, outline, zOrder, radius)
         graphics[#graphics + 1] = {
             Type = "GroupBox", Text = "", Fill = fill, StrokeColor = colors.edge,
             StrokeWidth = outline or 0, Position = { x, y }, Size = { width, height },
-            ZOrder = zOrder or -10
+            CornerRadius = radius or 0, ZOrder = zOrder or -10
         }
     end
     local function label(value, x, y, width, height, size, color, align, bold)
         graphics[#graphics + 1] = {
             Type = "Label", Text = value, FontSize = size, HTextAlign = align or "Left",
-            Color = color, IsBold = bold == true, Position = { x, y },
-            Size = { width, height }, ZOrder = 1
+            VTextAlign = "Center", Color = color,
+            StrokeWidth = 0, Padding = 0, IsBold = bold == true,
+            Position = { x, y }, Size = { width, height }, ZOrder = 1
         }
     end
     local function widget(name, style, x, y, width, height, options)
         local item = {
             Style = style, PrettyName = pinLabels[name], Position = { x, y },
-            Size = { width, height }, Color = colors.strip, TextColor = colors.text,
-            StrokeColor = colors.edge, FontSize = 13, CornerRadius = 5, ZOrder = 2
+            Size = { width, height }, Color = colors.field, TextColor = colors.text,
+            StrokeColor = colors.edge, FontSize = 13, CornerRadius = 6, ZOrder = 2
         }
         for key, value in pairs(options) do
             item[key] = value
@@ -195,62 +229,97 @@ function GetControlLayout(props)
     local function button(name, legend, x, y, width, height, color, isToggle)
         widget(name, "Button", x, y, width, height, {
             Legend = legend, ButtonStyle = isToggle and "Toggle" or "Trigger",
-            ButtonVisualStyle = "Flat", Color = color or colors.strip, IsBold = true,
-            UnlinkOffColor = isToggle == true, OffColor = colors.panel,
+            ButtonVisualStyle = "Flat", Color = color or colors.field, IsBold = true,
+            UnlinkOffColor = isToggle == true, OffColor = colors.field,
             TextColor = color == colors.accent and colors.background or colors.text
         })
     end
-    local function channel(strip, x, isMaster)
-        local titleColor = isMaster and colors.accent or colors.secondary
-        local fill = isMaster and colors.master or colors.strip
-        box(x, 98, 92, 274, fill, 1)
-        label(strip.label, x + 4, 105, 84, 20, 13, titleColor, "Center", true)
-        readout(strip.name, x + 2, 126, 88, 22, { HTextAlign = "Center", FontSize = 12 })
-        widget(strip.fader, "Fader", x + 28, 153, 36, 142, {
-            ShowTextbox = false, Color = isMaster and colors.accent or colors.secondary
+    local scale = {
+        { 1.0, "+10" }, { 0.75, "0" }, { 0.5, "−10" }, { 0.375, "−20" },
+        { 0.25, "−30" }, { 0.0625, "−60" }, { 0.0, "−∞" }
+    }
+    local function channel(strip, x, width, tint, isMaster)
+        box(x, 112, width, 400, isMaster and colors.master or colors.strip, 1, -10, 8)
+        box(x + 9, 112, width - 18, 3, tint, 0, -5)
+        label(strip.label, x + 9, 120, width - 18, 21, 12, tint, "Left", true)
+        readout(strip.name, x + 8, 145, width - 16, 32, {
+            TextBoxStyle = "Normal", Color = colors.well, Padding = 5, IsBold = true
         })
-        readout(strip.level, x + 4, 299, 84, 25, { HTextAlign = "Center", IsBold = true })
-        button(strip.mute, "MUTE", x + 8, 329, 76, 33, colors.mute, true)
+        button(strip.mute, "MUTE", x + 8, 185, width - 16, 34, colors.mute, true)
+
+        box(x + 6, 229, width - 12, 236, colors.well, 0, -5, 6)
+        for _, stop in ipairs(scale) do
+            local y = 250 + math.floor((1 - stop[1]) * 200 + 0.5)
+            local unity = stop[1] == 0.75
+            label(stop[2], x + 7, y - 6, 22, 12, 10,
+                unity and tint or colors.secondary, "Right", unity)
+            box(x + 31, y, 5, 1, unity and tint or colors.edge, 0, -4)
+        end
+        local faderX = x + (#strip.meters == 0 and 46 or 38)
+        widget(strip.fader, "Fader", faderX, 240, 31, 220, {
+            ShowTextbox = false, Color = isMaster and tint or colors.text
+        })
+        local stereo = #strip.meters == 2
+        for index, signal in ipairs(strip.meters) do
+            local meterX = x + width - (stereo and 34 or 23) + (index - 1) * 12
+            if signal.label then
+                label(signal.label, meterX - 2, 231, 13, 15, 10, colors.secondary, "Center", true)
+            end
+            widget(signal.name, "Meter", meterX, 250, stereo and 8 or 10, 201, {
+                MeterStyle = "Level", ShowTextbox = false, Color = colors.active,
+                BackgroundColor = colors.field, StrokeWidth = 0, CornerRadius = 2
+            })
+        end
+        readout(strip.level, x + 8, 472, width - 16, 32, {
+            TextBoxStyle = "Normal", Color = colors.well, HTextAlign = "Center", FontSize = 16, IsBold = true
+        })
     end
 
-    box(0, 0, 1040, 418, colors.background, 0, -30)
-    box(0, 0, 1040, 70, colors.panel, 0, -20)
-    box(0, 382, 1040, 36, colors.panel, 0, -20)
-    label("Developed by Aron Scolaro (aronscolaro.com)", 18, 388, 560, 23, 12, colors.secondary)
-    label("GPLv3", 920, 388, 100, 23, 12, colors.secondary, "Right")
-    label("Midas M32", 18, 12, 186, 46, 26, colors.text, "Left", true)
-    readout("Device", 206, 18, 269, 34, { TextColor = colors.secondary, FontSize = 13 })
-    widget("Online", "Led", 494, 27, 16, 16, { Color = colors.active })
-    readout("Status", 520, 16, 344, 38, { IsBold = true })
-    button("Refresh", "Resync", 883, 16, 140, 38)
+    box(0, 0, PANEL_WIDTH, PANEL_HEIGHT, colors.background, 0, -30)
+    box(0, 0, PANEL_WIDTH, 65, colors.panel, 0, -20)
+    box(0, 529, PANEL_WIDTH, 33, colors.panel, 0, -20)
+    box(920, 76, 240, 442, colors.panel, 0, -15, 8)
+    label("Developed by " .. PluginInfo.Author .. " (aronscolaro.com)", 18, 534, 580, 23, 12, colors.secondary)
+    label("GPLv3  ·  v" .. PluginInfo.Version, 940, 534, 220, 23, 12, colors.secondary, "Right")
 
-    label("Masters", 839, 73, 185, 23, 14, colors.accent, "Left", true)
+    label("Midas M32", 18, 10, 205, 45, 28, colors.text, "Left", true)
+    readout("Device", 230, 15, 276, 35, { TextColor = colors.secondary })
+    widget("Online", "Led", 523, 25, 15, 15, { Color = colors.active })
+    readout("Status", 547, 15, 310, 35, { IsBold = true })
+    readout("MeterStatus", 863, 15, 174, 35, { TextColor = colors.secondary, FontSize = 12 })
+    button("Refresh", "Resync", 1056, 14, 104, 38, colors.accent)
+
+    label("Masters", 934, 79, 148, 25, 16, colors.accent, "Left", true)
     for index, strip in ipairs(masters) do
-        channel(strip, 836 + (index - 1) * 96, true)
+        channel(strip, 926 + (index - 1) * 116, 110, colors.accent, true)
     end
 
     local page = props.page_index and props.page_index.Value or 1
     local bank = banks[page]
     if bank then
+        label(bank.group, 18, 77, 460, 26, 18, bank.tint, "Left", true)
+        local units = #bank[1].meters > 0 and "Fader dB   ·   Signal dBFS" or "Fader dB"
+        label(units, 589, 78, 315, 25, 12, colors.secondary, "Right")
         for index, strip in ipairs(bank) do
-            channel(strip, 16 + (index - 1) * 100, false)
+            channel(strip, 16 + (index - 1) * 112, 104, bank.tint, false)
         end
     else
-        box(16, 98, 792, 106, colors.panel, 1)
-        label("Mute Groups", 32, 109, 260, 24, 17, colors.text, "Left", true)
+        label("Show Control", 18, 77, 430, 26, 18, colors.accent, "Left", true)
+        box(16, 112, 888, 141, colors.panel, 1, -10, 8)
+        label("Mute Groups", 34, 125, 270, 28, 18, colors.text, "Left", true)
         for index, group in ipairs(muteGroups) do
-            button(group.name, group.label, 32 + (index - 1) * 130, 146, 112, 42, colors.mute, true)
+            button(group.name, group.label, 34 + (index - 1) * 143, 170, 120, 51, colors.mute, true)
         end
 
-        box(16, 217, 792, 155, colors.panel, 1)
-        label("Stored Scene", 32, 228, 320, 25, 17, colors.text, "Left", true)
-        label("Slot (000–099)", 32, 259, 139, 20, 12, colors.secondary)
-        label("Scene Name", 179, 259, 360, 20, 12, colors.secondary)
-        widget("SceneNumber", "Text", 32, 282, 130, 37, { HTextAlign = "Center" })
-        readout("SceneName", 179, 282, 386, 37, { TextBoxStyle = "Normal" })
-        widget("SceneAvailable", "Led", 581, 292, 16, 16, { Color = colors.active })
-        button("RecallScene", "Recall Scene", 614, 282, 177, 37, colors.accent)
-        readout("SceneStatus", 32, 328, 758, 32, { TextColor = colors.secondary })
+        box(16, 269, 888, 243, colors.panel, 1, -10, 8)
+        label("Stored Scene", 34, 288, 330, 27, 18, colors.text, "Left", true)
+        label("Slot (000–099)", 34, 332, 150, 22, 13, colors.secondary)
+        label("Scene Name", 197, 332, 360, 22, 13, colors.secondary)
+        widget("SceneNumber", "Text", 34, 361, 141, 45, { HTextAlign = "Center" })
+        readout("SceneName", 197, 361, 412, 45, { TextBoxStyle = "Normal" })
+        widget("SceneAvailable", "Led", 630, 375, 17, 17, { Color = colors.active })
+        button("RecallScene", "Recall Scene", 674, 361, 208, 45, colors.accent)
+        readout("SceneStatus", 34, 431, 848, 36, { TextColor = colors.secondary })
     end
 
     return layout, graphics
@@ -273,6 +342,7 @@ local function oscMessage(address, tag, value)
     local header = oscString(address) .. oscString("," .. (tag or ""))
     if tag == "i" then return header .. string.pack(">i4", value) end
     if tag == "f" then return header .. string.pack(">f", value) end
+    if tag == "s" then return header .. oscString(value) end
     return header
 end
 
@@ -289,6 +359,13 @@ local function decode(data)
     local address, offset = readOscString(data, 1)
     if not address or address:sub(1, 1) ~= "/" then return nil end
     local tags, cursor = readOscString(data, offset)
+    if tags == ",b" then
+        if cursor + 7 > #data then return nil end
+        -- The OSC blob length is big-endian. M32 meter counts and samples are little-endian.
+        local length, count, firstSample = string.unpack(">I4<I4", data, cursor)
+        if length ~= 4 + count * 4 or firstSample + count * 4 ~= #data + 1 then return nil end
+        return address, tags, { count = count, firstSample = firstSample }
+    end
     if not tags or not tags:match("^,[ifs]*$") or #tags > 5 then return nil end
     local args = {}
     for index = 2, #tags do
@@ -324,11 +401,18 @@ local function faderText(position)
     return string.format("%.1f dB", db)
 end
 
+local function meterLevel(amplitude)
+    if not (amplitude > 0 and amplitude < math.huge) then return METER_FLOOR end
+    local db = math.max(METER_FLOOR, math.min(18, 20 * math.log(amplitude, 10)))
+    return math.floor(db * 2 + 0.5) / 2
+end
+
 local function run()
     local tickInterval, probeInterval, timeout = 0.05, 2, 7
     local remoteInterval, refreshInterval = 5, 25
     local readBurst, writeBurst = 4, 8
     local readbackDelay, readbackTimeout = 0.15, 1.2
+    local meterTimeout, meterFrameInterval = 1, 0.075
 
     local rawTarget = (Properties[CONSOLE_IP] or {}).Value or ""
     local rawLocal = (Properties[LOCAL_IP] or {}).Value or ""
@@ -341,6 +425,19 @@ local function run()
     local nextOpen, nextProbe, nextRemote, nextRefresh = 0, 0, 0, 0
     local pollIndex, mixAcceptAt = nil, math.huge
     local scene = {}
+    local meterStreams = {
+        { alias = CHANNEL_METERS, source = "/meters/0", count = 70, controls = {} },
+        { alias = MAIN_METERS, source = "/meters/2", count = 49, controls = {} }
+    }
+    local metersByAddress = {}
+    for _, stream in ipairs(meterStreams) do
+        metersByAddress[stream.alias] = stream
+        -- Request a full bank every 100 ms. Separate aliases can coexist on the same socket.
+        stream.subscribe = oscString("/batchsubscribe") .. oscString(",ssiii")
+            .. oscString(stream.alias) .. oscString(stream.source)
+            .. string.pack(">i4i4i4", 0, stream.count - 1, 2)
+        stream.renew = oscMessage("/renew", "s", stream.alias)
+    end
 
     -- The Q-SYS runtime requires strong global references to the socket and timer.
     M32Udp, M32Timer = nil, nil
@@ -360,6 +457,41 @@ local function run()
         else
             Controls.Status.String = string.format("Synchronizing  %d / %d", received, expected)
         end
+    end
+
+    local function meterStatus()
+        local message
+        if lastInfo == nil then
+            message = "Meters offline"
+        elseif meterStreams[1].lastAt and meterStreams[2].lastAt then
+            message = "Meters live"
+        elseif meterStreams[1].lastAt or meterStreams[2].lastAt then
+            message = "Partial meter data"
+        else
+            message = "Waiting for meters"
+        end
+        if Controls.MeterStatus.String ~= message then Controls.MeterStatus.String = message end
+    end
+
+    local function clearMeters(stream)
+        stream.lastAt, stream.nextFrame = nil, 0
+        for _, meter in ipairs(stream.controls) do
+            meter.control.Value = METER_FLOOR
+        end
+    end
+
+    local function applyMeters(stream, data, blob, now)
+        if blob.count ~= stream.count then return end
+        local wasStale = stream.lastAt == nil
+        stream.lastAt = now
+        if now < stream.nextFrame then return end
+        stream.nextFrame = now + meterFrameInterval
+        for _, meter in ipairs(stream.controls) do
+            local sample = string.unpack("<f", data, blob.firstSample + 4 * (meter.index - 1))
+            local level = meterLevel(sample)
+            if meter.control.Value ~= level then meter.control.Value = level end
+        end
+        if wasStale then meterStatus() end
     end
 
     local function apply(endpoint, value)
@@ -408,6 +540,10 @@ local function run()
         register(strip.mix .. "/fader", "f", strip.fader, strip.level)
         register(strip.mix .. "/on", "i", strip.mute, nil, 0)
         register(strip.nameAddress, "s", strip.name)
+        for _, signal in ipairs(strip.meters) do
+            local stream = metersByAddress[signal.stream]
+            stream.controls[#stream.controls + 1] = { index = signal.index, control = Controls[signal.name] }
+        end
     end
     for _, group in ipairs(muteGroups) do
         register(group.address, "i", group.name, nil, 1)
@@ -459,9 +595,11 @@ local function run()
         if wasOnline then
             invalidateMix(math.huge)
             selectScene()
+            for _, stream in ipairs(meterStreams) do clearMeters(stream) end
         end
         Controls.Device.String = portLabel
         status()
+        meterStatus()
         sceneStatus(Timer.Now())
     end
 
@@ -499,13 +637,20 @@ local function run()
                 invalidateMix(now)
                 selectScene()
                 nextRemote = now
+                for _, stream in ipairs(meterStreams) do clearMeters(stream) end
             end
             lastInfo = now
             Controls.Device.String = model .. "  " .. firmware .. "  ·  " .. target
             status()
+            meterStatus()
             return
         end
         if not isOnline(now) then return end
+        if tags == ",b" then
+            local stream = metersByAddress[address]
+            if stream then applyMeters(stream, packet.Data, values, now) end
+            return
+        end
 
         local value = values[1]
         local endpoint = byAddress[address]
@@ -615,9 +760,18 @@ local function run()
         end
         if not isOnline(now) then return end
 
+        for _, stream in ipairs(meterStreams) do
+            if stream.lastAt and now - stream.lastAt >= meterTimeout then
+                clearMeters(stream)
+                meterStatus()
+            end
+        end
         if now >= nextRemote then
             nextRemote = now + remoteInterval
             if not send(remoteQuery) then return end
+            for _, stream in ipairs(meterStreams) do
+                if not send(stream.lastAt and stream.renew or stream.subscribe) then return end
+            end
         end
         if not serviceWrites(now) then return end
         if scene.index ~= nil and now >= scene.nextProbe then
@@ -641,6 +795,8 @@ local function run()
     end
 
     invalidateMix(math.huge)
+    for _, stream in ipairs(meterStreams) do clearMeters(stream) end
+    meterStatus()
     selectScene()
     Controls.Device.String = portLabel
     sceneStatus(Timer.Now())

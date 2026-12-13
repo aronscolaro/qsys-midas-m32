@@ -4,6 +4,8 @@ local host, port = "192.0.2.32", 10023
 local channelFader, channelOn = "/ch/01/mix/fader", "/ch/01/mix/on"
 local channelName = "/ch/01/config/name"
 local recallAddress = "/-action/goscene"
+local stripMeterAlias, mainMeterAlias = "/qsys/m32/strips", "/qsys/m32/masters"
+local meterSources = { ["/meters/0"] = 70, ["/meters/2"] = 49 }
 
 local function equal(actual, expected)
     assert(actual == expected, string.format("expected %s, got %s", tostring(expected), tostring(actual)))
@@ -19,6 +21,8 @@ local function packet(address, types, ...)
         local tag = types:sub(index, index)
         if tag == "s" then
             output[#output + 1] = padded(args[index])
+        elseif tag == "b" then
+            output[#output + 1] = string.pack(">I4", #args[index]) .. args[index]
         else
             output[#output + 1] = string.pack(tag == "f" and ">f" or ">i4", args[index])
         end
@@ -27,15 +31,34 @@ local function packet(address, types, ...)
 end
 
 local function command(data)
-    local address = string.unpack("z", data)
-    local typeOffset = 1 + 4 * (1 + math.floor(#address / 4))
-    local types = string.unpack("z", data, typeOffset)
-    local valueOffset = typeOffset + 4
-    if types == "," then equal(#data, valueOffset - 1) end
-    if types == ",f" then return address, types, string.unpack(">f", data, valueOffset) end
-    if types == ",i" then return address, types, string.unpack(">i4", data, valueOffset) end
-    equal(types, ",")
-    return address, types
+    local function readString(offset)
+        local value = string.unpack("z", data, offset)
+        return value, offset + 4 * (1 + #value // 4)
+    end
+    local address, typeOffset = readString(1)
+    local types, offset = readString(typeOffset)
+    assert(types:match("^,[sif]*$"), types)
+    local values = {}
+    for tag in types:sub(2):gmatch(".") do
+        local value
+        if tag == "s" then
+            value, offset = readString(offset)
+        else
+            value, offset = string.unpack(tag == "f" and ">f" or ">i4", data, offset)
+        end
+        values[#values + 1] = value
+    end
+    equal(offset, #data + 1)
+    return address, types, values
+end
+
+local function meterPacket(alias, count, overrides)
+    local parts = { string.pack("<I4", count) }
+    for index = 1, count do
+        local db = -63 + index * 0.5
+        parts[#parts + 1] = string.pack("<f", overrides and overrides[index] or 10 ^ (db / 20))
+    end
+    return packet(alias, "b", table.concat(parts))
 end
 
 local design = setmetatable({}, { __index = _G })
@@ -57,26 +80,49 @@ equal(pages[11].name, "Scenes & Mute Groups")
 local visible = {}
 for index = 1, #pages do
     local layout, graphics = design.GetControlLayout({ page_index = { Value = index } })
+    equal(graphics[1].Size[1], 1176)
+    equal(graphics[1].Size[2], 562)
     local hasCredit = false
     for _, graphic in ipairs(graphics) do
+        assert(graphic.Position[1] >= 0 and graphic.Position[1] + graphic.Size[1] <= 1176)
+        assert(graphic.Position[2] >= 0 and graphic.Position[2] + graphic.Size[2] <= 562)
         if graphic.Text == "Developed by Aron Scolaro (aronscolaro.com)" then
             hasCredit = true
         end
     end
     assert(hasCredit, "credit missing on " .. pages[index].name)
+    local widgets = {}
     for name, control in pairs(layout) do
         assert(definitions[name], "undefined layout control " .. name)
         if control.Style ~= "None" then
             visible[name] = true
-            assert(control.Position[1] + control.Size[1] <= 1040)
-            assert(control.Position[2] + control.Size[2] <= 418)
+            local x, y = table.unpack(control.Position)
+            local width, height = table.unpack(control.Size)
+            assert(x >= 0 and x + width <= 1176)
+            assert(y >= 0 and y + height <= 562)
+            for _, other in ipairs(widgets) do
+                assert(x >= other.right or x + width <= other.left or y >= other.bottom or y + height <= other.top,
+                    name .. " overlaps " .. other.name .. " on " .. pages[index].name)
+            end
+            widgets[#widgets + 1] = { name = name, left = x, right = x + width, top = y, bottom = y + height }
         end
         if definitions[name].UserPin then assert(control.PrettyName) end
     end
     equal(layout.MainLRFader.Style, "Fader")
     equal(layout.MainMCMute.Style, "Button")
+    equal(layout.MainLRSignalL.Style, "Meter")
+    equal(layout.MainLRSignalR.Style, "Meter")
+    equal(layout.MainMCSignal.Style, "Meter")
     equal(layout.Refresh.Legend, "Resync")
     equal(layout.Ready.PrettyName, "Network~Synchronized")
+    if index == 1 then
+        equal(layout.CH01Signal.MeterStyle, "Level")
+        equal(layout.CH08Signal.Style, "Meter")
+        assert(layout.CH01Fader.Size[2] >= 200)
+        assert(not layout.CH09Signal)
+    elseif index == 10 then
+        assert(not layout.DCA01Signal)
+    end
 end
 for name in pairs(definitions) do
     assert(visible[name] or name == "Ready", "control missing from all pages " .. name)
@@ -111,6 +157,7 @@ end
 local function start(target, options)
     options = options or {}
     local lab = { time = 0, outgoing = {}, inbox = {}, sockets = {}, errors = {}, console = fakeConsole() }
+    lab.meters, lab.dropMeters = {}, {}
     local controls = {}
     for name in pairs(definitions) do
         -- Values saved in a design can differ from the console when the Core starts.
@@ -127,7 +174,8 @@ local function start(target, options)
         equal(destination, host)
         equal(destinationPort, port)
         if self.failSend then error("simulated send failure") end
-        local address, tags, value = command(data)
+        local address, tags, args = command(data)
+        local value = args[1]
         self.outgoing[#self.outgoing + 1] = { address, tags, value, bytes = data, time = self.time }
         local console = self.console
         if not console.online then return end
@@ -136,6 +184,22 @@ local function start(target, options)
         local reply
         if address == "/info" then
             reply = packet(address, "ssss", "V2.05", "osc-server", console.model, "4.15")
+        elseif address == "/batchsubscribe" then
+            equal(tags, ",ssiii")
+            local count = assert(meterSources[args[2]])
+            equal(value, args[2] == "/meters/0" and stripMeterAlias or mainMeterAlias)
+            equal(args[3], 0)
+            equal(args[4], count - 1)
+            equal(args[5], 2)
+            self.meters[value] = {
+                frame = meterPacket(value, count), next = self.time + 0.05, expires = self.time + 10
+            }
+        elseif address == "/renew" then
+            equal(tags, ",s")
+            local subscription = self.meters[value]
+            if subscription and subscription.expires > self.time then
+                subscription.expires = self.time + 10
+            end
         elseif parameter and tags == "," then
             if not self.dropRead or self.dropRead ~= address then
                 reply = packet(address, parameter[1], parameter[2])
@@ -169,6 +233,14 @@ local function start(target, options)
             local replies = self.inbox
             self.inbox = {}
             for _, data in ipairs(replies) do self:receive(data) end
+            if self.console.online then
+                for alias, subscription in pairs(self.meters) do
+                    if not self.dropMeters[alias] and self.time >= subscription.next and self.time < subscription.expires then
+                        subscription.next = self.time + 0.1
+                        self:receive(subscription.frame)
+                    end
+                end
+            end
         end
     end
 
@@ -249,6 +321,8 @@ lab:receive(info, "192.0.2.33")
 lab:receive(info, host, 10024)
 lab:receive(info:sub(1, -3))
 equal(controls.Online.Boolean, false)
+equal(controls.CH01Signal.Value, -90)
+equal(controls.MeterStatus.String, "Meters offline")
 lab:receive(packet("/info", "ssss", "V2.05", "osc-server", "X32", "4.15"))
 assert(controls.Status.String:find("X32", 1, true))
 lab:operate("MainLRFader", "Position", 0.98)
@@ -260,6 +334,19 @@ equal(controls.CH01Level.String, "0.0 dB")
 equal(controls.CH01Mute.Boolean, false)
 equal(controls.CH01Name.String, "Microphone 1")
 equal(controls.Status.String, "Connected and synchronized")
+equal(controls.MeterStatus.String, "Meters live")
+equal(#lab:matches("/batchsubscribe", ",ssiii"), 2)
+for _, group in ipairs({
+    { "CH", 32, 0 }, { "AUX", 8, 32 }, { "FX", 8, 40 }, { "BUS", 16, 48 }, { "MTX", 6, 64 }
+}) do
+    for index = 1, group[2] do
+        local signal = controls[string.format("%s%02dSignal", group[1], index)]
+        equal(signal.Value, -63 + (group[3] + index) * 0.5)
+    end
+end
+equal(controls.MainLRSignalL.Value, -51.5)
+equal(controls.MainLRSignalR.Value, -51)
+equal(controls.MainMCSignal.Value, -50.5)
 equal(controls.MainLRFader.IsDisabled, false)
 equal(controls.MuteGroup6.Boolean, false)
 equal(#lab:matches(nil, ",i"), 0)
@@ -267,6 +354,31 @@ equal(#lab:matches(nil, ",f"), 0)
 for address in pairs(lab.console.parameters) do
     equal(#lab:matches(address, ","), 1)
 end
+
+-- A malformed or wrong-source meter packet cannot update a strip.
+lab.dropMeters[stripMeterAlias] = true
+lab:advance(0.2)
+local newLevels = meterPacket(stripMeterAlias, 70, { 8, 0 / 0, -1, 1 })
+lab:receive(newLevels:sub(1, -5))
+lab:receive(newLevels, "192.0.2.33")
+lab:receive(meterPacket(stripMeterAlias, 69, { 8 }))
+equal(controls.CH01Signal.Value, -62.5)
+lab:receive(newLevels)
+equal(controls.CH01Signal.Value, 18)
+equal(controls.CH02Signal.Value, -90)
+equal(controls.CH03Signal.Value, -90)
+equal(controls.CH04Signal.Value, 0)
+
+-- Meter loss clears only the affected stream and leaves the mixer controls usable.
+lab:advance(1.2)
+equal(controls.CH01Signal.Value, -90)
+equal(controls.MainLRSignalL.Value, -51.5)
+equal(controls.MeterStatus.String, "Partial meter data")
+equal(controls.Ready.Boolean, true)
+lab.dropMeters[stripMeterAlias] = false
+lab:advance(0.3)
+equal(controls.CH01Signal.Value, -62.5)
+equal(controls.MeterStatus.String, "Meters live")
 
 lab:operate("CH01Fader", "Position", 0.37)
 lab:operate("CH01Fader", "Position", 0.50)
@@ -315,6 +427,8 @@ lab:advance(7.3)
 equal(controls.Online.Boolean, false)
 equal(controls.Ready.Boolean, false)
 equal(controls.Status.String, "No reply from M32. Reconnecting")
+equal(controls.MeterStatus.String, "Meters offline")
+equal(controls.MainMCSignal.Value, -90)
 equal(controls.CH01Level.String, "—")
 equal(controls.CH01Fader.IsDisabled, true)
 lab:operate("CH01Fader", "Position", 0.9)
@@ -326,11 +440,13 @@ lab:advance(5.5)
 equal(controls.Ready.Boolean, true)
 equal(controls.CH01Fader.Position, 0.0625)
 equal(controls.CH01Level.String, "-60.0 dB")
+equal(controls.MeterStatus.String, "Meters live")
 equal(#lab:matches(channelFader, ",f"), 2)
 equal(#lab:matches(channelOn, ",i"), 2)
 local remotes = #lab:matches("/xremote", ",")
 lab:advance(5.3)
 assert(#lab:matches("/xremote", ",") > remotes, "subscription not renewed")
+assert(#lab:matches("/renew", ",s") >= 2, "meter subscriptions not renewed")
 
 -- Refresh repairs a change when an unsolicited report is lost.
 lab.console.parameters[channelFader][2] = 0
@@ -387,4 +503,4 @@ transport:advance(5.4)
 equal(transport.controls.Ready.Boolean, true)
 equal(#transport:matches(channelFader, ",f"), 0)
 
-print("OK: layout, 246 OSC points, bidirectional mixing, readback, scene recall and recovery")
+print("OK: mixer layout, 73 meters, 246 OSC parameters, mixing, scene recall and recovery")

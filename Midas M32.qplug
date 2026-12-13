@@ -1,7 +1,9 @@
+-- Developed by Aron Scolaro
+-- SPDX-License-Identifier: GPL-3.0-only
 PluginInfo = {
     Name = "Midas~M32 OSC",
-    Version = "1.0.1.0",
-    BuildVersion = "1.0.1.0",
+    Version = "1.0.2.0",
+    BuildVersion = "1.0.2.0",
     Id = "4408420c-9a3c-4675-afaa-f612fcde1244",
     Author = "Aron Scolaro",
     Description = "Bidirectional control of the Midas M32 via OSC."
@@ -168,7 +170,7 @@ function GetControlLayout(props)
     local function label(value, x, y, width, height, size, color, align, bold)
         graphics[#graphics + 1] = {
             Type = "Label", Text = value, FontSize = size, HTextAlign = align or "Left",
-            Color = color, Fill = color, IsBold = bold == true, Position = { x, y },
+            Color = color, IsBold = bold == true, Position = { x, y },
             Size = { width, height }, ZOrder = 1
         }
     end
@@ -214,7 +216,8 @@ function GetControlLayout(props)
     box(0, 0, 1040, 418, colors.background, 0, -30)
     box(0, 0, 1040, 70, colors.panel, 0, -20)
     box(0, 382, 1040, 36, colors.panel, 0, -20)
-    label("Developed by " .. PluginInfo.Author .. " (aronscolaro.com)", 18, 388, 560, 23, 12, colors.secondary)
+    label("Developed by Aron Scolaro (aronscolaro.com)", 18, 388, 560, 23, 12, colors.secondary)
+    label("GPLv3", 920, 388, 100, 23, 12, colors.secondary, "Right")
     label("Midas M32", 18, 12, 186, 46, 26, colors.text, "Left", true)
     readout("Device", 206, 18, 269, 34, { TextColor = colors.secondary, FontSize = 13 })
     widget("Online", "Led", 494, 27, 16, 16, { Color = colors.active })

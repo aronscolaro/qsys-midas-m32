@@ -1,12 +1,19 @@
 # Midas M32 for Q-SYS
 
-Developed by Aron Scolaro ([aronscolaro.com](https://aronscolaro.com)).
+<!-- current-main-package -->
+**Developed by Aron Scolaro** · [GPLv3](LICENSE) · Version 1.0.2
+
+[Download the current Q-SYS package](https://github.com/aronscolaro/qsys-midas-m32/raw/refs/heads/main/downloads/qsys-midas-m32.zip) · [SHA-256](downloads/SHA256SUMS.txt)
+
+Install the files in `Plugins/`. The archive includes the corresponding editable code in `Source/`. Install only one format for each plugin ID.
+
+The console title, bank labels and developer credit now use transparent backgrounds for legibility on every page.
 
 The **M32 OSC** plugin gives Q-SYS control of faders and mutes, with live feedback and console names, across all 32 input channels, 8 aux inputs, 8 FX returns (FX 1–4, L/R), 16 mix buses, 6 matrices, 8 DCAs, and the L/R and M/C masters. The **Scenes & Mute Groups** tab controls the six mute groups and recalls scenes stored on the console. The Q-SYS Core communicates directly with the M32 over OSC on UDP port 10023. [X32/M32 OSC protocol](https://x32ram.com/wp-content/uploads/download-files/X32-OSC.pdf)
 
 ## Install and connect
 
-1. Download [Midas-M32.qplugx](https://github.com/aronscolaro/qsys-midas-m32/releases/download/v1.0.1/Midas-M32.qplugx). On Windows, open it with Q-SYS Designer or copy it to `Documents\QSC\Q-Sys Designer\Plugins` and restart Designer. [Q-SYS custom plugin installation](https://support.qsys.com/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
+1. Extract the package and locate `Plugins/Midas-M32.qplugx`. On Windows, open it with Q-SYS Designer or copy it to `Documents\QSC\Q-Sys Designer\Plugins` and restart Designer. [Q-SYS custom plugin installation](https://support.qsys.com/application-notes/how-to-%7C-installing-custom-plugins-to-q-sys-designer)
 2. Find **Midas → M32 OSC** under **Schematic Elements → Plugins** and drag it into the schematic. Set **M32 IP Address** to the IPv4 address shown under **SETUP → Network** on the console. [Midas M32 user manual](https://www.hisa-vizij.com/media/SlikeIT/Datoteke/Midas_M32_manual.pdf#page=30)
 3. Leave **Local IP Address (optional)** blank for automatic interface selection, or enter a Q-SYS Core interface's IPv4 address to bind the socket to that interface. Allow UDP traffic to port 10023 on the M32 and replies to the Core's source port. [Q-SYS UDP socket API](https://help.qsys.com/Content/Control_Scripting/Using_Lua_in_Q-Sys/UdpSocket.htm)
 4. Run the design and open the plugin panel. Once the status reads **Connected and synchronized**, use a test channel to verify fader and mute changes in both directions.
